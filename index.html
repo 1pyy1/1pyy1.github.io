@@ -170,6 +170,38 @@
   }
   select.sel:focus{border-color:var(--accent);}
 
+  /* 分组条 */
+  .grp-bar{
+    display:flex;gap:7px;overflow-x:auto;padding:0 0 12px;
+    scrollbar-width:none;-ms-overflow-style:none;
+  }
+  .grp-bar::-webkit-scrollbar{display:none;}
+  .grp-pill{
+    display:inline-flex;align-items:center;gap:7px;flex:none;
+    height:32px;padding:0 12px;border-radius:8px;
+    border:1px solid var(--line);background:var(--card);
+    color:var(--txt-2);font-size:12.5px;font-family:inherit;
+    cursor:pointer;white-space:nowrap;transition:all .15s;
+  }
+  .grp-pill:hover{color:var(--txt);border-color:#3b4657;background:var(--card-2);}
+  .grp-pill.on{background:var(--accent-soft);border-color:rgba(76,141,255,.5);color:#dbe8ff;}
+  .grp-pill .gcnt{
+    font-size:11px;font-variant-numeric:tabular-nums;
+    padding:0 5px;height:16px;line-height:16px;border-radius:4px;
+    background:rgba(255,255,255,.07);color:var(--txt-2);
+  }
+  .grp-pill.on .gcnt{background:rgba(76,141,255,.24);color:#dbe8ff;}
+  .gdot{width:6px;height:6px;border-radius:50%;flex:none;}
+  .gdot.ok{background:var(--ok);}
+  .gdot.warn{background:var(--warn);}
+  .gdot.danger{background:var(--danger);}
+  .gdot.dead{background:var(--dead);}
+  .grp-tag{
+    display:inline-block;font-size:10.5px;padding:1px 6px;border-radius:4px;
+    background:rgba(255,255,255,.055);color:var(--txt-2);
+    border:1px solid var(--line-2);margin-left:6px;vertical-align:1px;
+  }
+
   /* 表格 */
   .panel{
     background:var(--card);border:1px solid var(--line);
@@ -338,6 +370,8 @@
     .stat .sub{font-size:10.5px;margin-top:4px;}
 
     .toolbar{gap:8px;padding:9px;border-radius:10px;}
+    .grp-bar{padding:0 0 10px;gap:6px;}
+    .grp-pill{height:30px;padding:0 10px;font-size:11.5px;}
     .search{flex:1 1 100%;}
     .chips{flex:1 1 100%;gap:5px;}
     .chip{height:28px;padding:0 9px;font-size:11.5px;}
@@ -437,7 +471,7 @@
   <!-- ===== 统计 ===== -->
   <section class="stats">
     <div class="stat">
-      <span class="k">在管 VPS</span>
+      <span class="k" id="stTotalK">在管 VPS</span>
       <div class="v"><span class="num" id="stTotal">0</span><span class="unit">台</span></div>
       <span class="sub" id="stProv">—</span>
     </div>
@@ -458,11 +492,14 @@
     </div>
   </section>
 
+  <!-- ===== 分组条 ===== -->
+  <section class="grp-bar" id="grpBar"></section>
+
   <!-- ===== 工具栏 ===== -->
   <section class="toolbar">
     <div class="search">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
-      <input type="text" id="q" placeholder="搜索名称 / 商家 / IP / 备注…">
+      <input type="text" id="q" placeholder="搜索名称 / 分组 / 商家 / IP / 备注…">
     </div>
     <div class="chips" id="chips">
       <button class="chip on" data-filter="all"><span>全部</span><span class="cnt" id="cAll">0</span></button>
@@ -511,6 +548,11 @@
         <div class="field">
           <label>名称<span class="req">*</span></label>
           <input type="text" id="fName" placeholder="如：HK-BGP-01" maxlength="40">
+        </div>
+        <div class="field">
+          <label>分组</label>
+          <input type="text" id="fGroup" list="groupList" placeholder="如：客户站 / 自用" maxlength="20" autocomplete="off">
+          <datalist id="groupList"></datalist>
         </div>
         <div class="field">
           <label>商家 / 机房</label>
@@ -579,6 +621,7 @@
     items: [],
     query: "",
     filter: "all",
+    group: "all",
     sort: "days",
     editingId: null
   };
@@ -670,6 +713,7 @@
     return {
       id: it.id || uid(),
       name: String(it.name || "").slice(0,40),
+      group: String(it.group || "").slice(0,20),
       provider: String(it.provider || "").slice(0,30),
       ip: String(it.ip || "").slice(0,40),
       port: String(it.port || "").slice(0,8),
@@ -690,29 +734,104 @@
   }
 
   /* ---------- 过滤与排序 ---------- */
-  function visible(){
+  function baseList(){
     var q = state.query.trim().toLowerCase();
-    var out = state.items.filter(function(it){
+    return state.items.filter(function(it){
       if(q){
-        var hay = (it.name + " " + it.provider + " " + it.ip + " " + it.remark).toLowerCase();
+        var hay = (it.name + " " + it.group + " " + it.provider + " " + it.ip + " " + it.remark).toLowerCase();
         if(hay.indexOf(q) === -1) return false;
       }
-      var d = daysLeft(it.expire);
-      if(state.filter === "7") return d !== null && d >= 0 && d <= 7;
-      if(state.filter === "30") return d !== null && d >= 0 && d <= 30;
-      if(state.filter === "dead") return d !== null && d < 0;
+      if(state.group === "none"){
+        if(it.group) return false;
+      }else if(state.group !== "all"){
+        if(it.group !== state.group) return false;
+      }
       return true;
     });
+  }
+
+  function sortList(arr){
+    var out = arr.slice();
     out.sort(function(a,b){
       if(state.sort === "name") return a.name.localeCompare(b.name, "zh");
       if(state.sort === "price") return (b.price/b.cycle) - (a.price/a.cycle);
       var da = daysLeft(a.expire), db = daysLeft(b.expire);
       da = da === null ? 999999 : da; db = db === null ? 999999 : db;
-      if(state.sort === "date") return da - db;
       // 默认：越紧急越靠前，已过期的排最前
       return da - db;
     });
     return out;
+  }
+
+  function visible(){
+    var base = baseList();
+    if(state.filter === "7"){
+      base = base.filter(function(it){ var d = daysLeft(it.expire); return d !== null && d >= 0 && d <= 7; });
+    }else if(state.filter === "30"){
+      base = base.filter(function(it){ var d = daysLeft(it.expire); return d !== null && d >= 0 && d <= 30; });
+    }else if(state.filter === "dead"){
+      base = base.filter(function(it){ var d = daysLeft(it.expire); return d !== null && d < 0; });
+    }
+    return sortList(base);
+  }
+
+  /* ---------- 分组 ---------- */
+  function groupStats(){
+    var map = {};
+    state.items.forEach(function(it){
+      var g = it.group || "";
+      if(!map[g]) map[g] = { name:g, count:0, min:null };
+      map[g].count++;
+      var d = daysLeft(it.expire);
+      if(d !== null){
+        if(map[g].min === null || d < map[g].min) map[g].min = d;
+      }
+    });
+    return map;
+  }
+
+  function pillHtml(key, label, count, min){
+    var lv = (min === null) ? "ok" : levelOf(min);
+    var on = (state.group === key) ? " on" : "";
+    return '<button class="grp-pill' + on + '" data-group="' + esc(key) + '">' +
+      '<span class="gdot ' + lv + '"></span>' +
+      '<span class="gname">' + esc(label) + '</span>' +
+      '<span class="gcnt">' + count + '</span>' +
+    '</button>';
+  }
+
+  function renderGroupBar(){
+    var map = groupStats();
+    var total = state.items.length;
+    var bar = $("grpBar");
+    if(!total){ bar.innerHTML = ""; bar.style.display = "none"; return; }
+    bar.style.display = "flex";
+
+    var named = Object.keys(map).filter(function(k){ return k !== ""; });
+    named.sort(function(a,b){
+      var d = map[b].count - map[a].count;
+      return d !== 0 ? d : a.localeCompare(b, "zh");
+    });
+
+    var html = pillHtml("all", "全部", total, null);
+    named.forEach(function(k){
+      html += pillHtml(k, k, map[k].count, map[k].min);
+    });
+    if(map[""]){
+      html += pillHtml("none", "未分组", map[""].count, map[""].min);
+    }
+    bar.innerHTML = html;
+  }
+
+  function renderGroupOptions(){
+    var seen = {}, opts = [];
+    state.items.forEach(function(it){
+      if(it.group && !seen[it.group]){ seen[it.group] = 1; opts.push(it.group); }
+    });
+    opts.sort(function(a,b){ return a.localeCompare(b, "zh"); });
+    $("groupList").innerHTML = opts.map(function(g){
+      return '<option value="' + esc(g) + '"></option>';
+    }).join("");
   }
 
   /* ---------- 渲染 ---------- */
@@ -730,6 +849,7 @@
     return '<tr class="st-' + (lv === "dead" ? "expired" : lv === "danger" ? "danger" : "") + '">' +
       '<td data-label="名称"><div class="name-cell"><span class="dot ' + lv + '"></span>' +
         '<div><span class="nm">' + esc(it.name) + '</span>' +
+        (it.group ? '<span class="grp-tag">' + esc(it.group) + '</span>' : '') +
         (it.auto ? '<span class="nm-tag">自动</span>' : '') +
         '<span class="sub-txt">' + esc(it.provider || "未填商家") + (it.remark ? " · " + esc(it.remark) : "") + '</span>' +
         '</div></div></td>' +
@@ -749,9 +869,38 @@
   }
 
   function render(){
-    var all = state.items;
+    var total = state.items.length;
+    // 当前选中的分组被删空时回到「全部」
+    if(state.group !== "all" && state.group !== "none"){
+      var kept = false;
+      for(var gi = 0; gi < state.items.length; gi++){
+        if(state.items[gi].group === state.group){ kept = true; break; }
+      }
+      if(!kept) state.group = "all";
+    }
+    renderGroupBar();
+    renderGroupOptions();
+
+    // 状态筛选的计数基于「搜索 + 分组」范围
+    var base = baseList();
+    var b7 = 0, b30 = 0, bDead = 0;
+    base.forEach(function(it){
+      var d = daysLeft(it.expire);
+      if(d === null) return;
+      if(d < 0) bDead++;
+      else if(d <= 7){ b7++; b30++; }
+      else if(d <= 30){ b30++; }
+    });
+    $("cAll").textContent = base.length;
+    $("c7").textContent = b7;
+    $("c30").textContent = b30;
+    $("cDead").textContent = bDead;
+
+    var list = visible();
+
+    // 统计卡片跟随当前筛选范围
     var n7 = 0, n30 = 0, nDead = 0, money30 = 0, monthly = 0;
-    all.forEach(function(it){
+    list.forEach(function(it){
       var d = daysLeft(it.expire);
       monthly += it.price / Math.max(1, it.cycle);
       if(d === null) return;
@@ -760,7 +909,9 @@
       else if(d <= 30){ n30++; money30 += it.price; }
     });
 
-    $("stTotal").textContent = all.length;
+    var filtering = state.query.trim() !== "" || state.filter !== "all" || state.group !== "all";
+    $("stTotalK").textContent = filtering ? "筛选结果" : "在管 VPS";
+    $("stTotal").textContent = list.length;
     $("stSoon").textContent = n30;
     $("stDead").textContent = nDead;
     $("stMonthly").textContent = money(monthly);
@@ -769,21 +920,21 @@
     $("stDeadHint").textContent = nDead ? "尽快处理，避免数据丢失" : "没有失效机器";
 
     var provs = {};
-    all.forEach(function(it){ if(it.provider) provs[it.provider] = 1; });
+    list.forEach(function(it){ if(it.provider) provs[it.provider] = 1; });
     var provKeys = Object.keys(provs);
-    $("stProv").textContent = provKeys.length ? (provKeys.length + " 个服务商 · " + n7 + " 台 7 天内到期") : "还没有录入机器";
+    if(!total){
+      $("stProv").textContent = "还没有录入机器";
+    }else if(!list.length){
+      $("stProv").textContent = "当前范围没有机器";
+    }else{
+      $("stProv").textContent = provKeys.length + " 个服务商 · " + n7 + " 台 7 天内到期";
+    }
 
-    $("cAll").textContent = all.length;
-    $("c7").textContent = n7;
-    $("c30").textContent = n30;
-    $("cDead").textContent = nDead;
-
-    var list = visible();
     var tbody = $("tbody");
     var emptyBox = $("emptyBox");
     var tableWrap = $("tableWrap");
 
-    if(!all.length){
+    if(!total){
       tableWrap.style.display = "none";
       emptyBox.style.display = "block";
       emptyBox.innerHTML =
@@ -817,6 +968,7 @@
     $("modalTitle").textContent = item ? "编辑 VPS" : "添加 VPS";
     $("modalLeft").textContent = item ? ("剩余 " + (daysLeft(item.expire) === null ? "—" : daysLeft(item.expire) + " 天")) : "";
     $("fName").value = item ? item.name : "";
+    $("fGroup").value = item ? item.group : ((state.group !== "all" && state.group !== "none") ? state.group : "");
     $("fProvider").value = item ? item.provider : "";
     $("fIp").value = item ? item.ip : "";
     $("fPort").value = item ? item.port : "22";
@@ -843,6 +995,7 @@
     var payload = normalize({
       id: state.editingId || uid(),
       name: name,
+      group: $("fGroup").value.trim(),
       provider: $("fProvider").value.trim(),
       ip: $("fIp").value.trim(),
       port: $("fPort").value.trim() || "22",
@@ -877,11 +1030,11 @@
 
   function exportCsv(){
     if(!state.items.length){ toast("还没有数据可导出"); return; }
-    var head = ["名称","商家","IP","端口","到期日","每期价格","周期(月)","自动续费","剩余天数","备注"];
+    var head = ["名称","分组","商家","IP","端口","到期日","每期价格","周期(月)","自动续费","剩余天数","备注"];
     var lines = [head.join(",")];
     state.items.forEach(function(it){
       var d = daysLeft(it.expire);
-      var row = [it.name, it.provider, it.ip, it.port, it.expire, it.price, it.cycle, it.auto ? "是":"否", d === null ? "" : d, it.remark];
+      var row = [it.name, it.group, it.provider, it.ip, it.port, it.expire, it.price, it.cycle, it.auto ? "是":"否", d === null ? "" : d, it.remark];
       lines.push(row.map(function(c){
         var s = String(c == null ? "" : c);
         return /[",\n]/.test(s) ? '"' + s.replace(/"/g,'""') + '"' : s;
@@ -929,14 +1082,36 @@
           });
         }else{
           var rows = parseCsv(text);
-          if(rows.length && /名称|name/i.test(rows[0][0])) rows.shift();
+          var map = null;
+          if(rows.length && /名称|name/i.test(String(rows[0][0] || ""))){
+            var hd = rows.shift();
+            map = {};
+            for(var hi = 0; hi < hd.length; hi++){
+              map[String(hd[hi]).trim()] = hi;
+            }
+          }
+          // 有表头按列名取，无表头按旧版固定列序取
+          var pick = function(r, name, idx){
+            if(map){
+              return map[name] === undefined ? "" : r[map[name]];
+            }
+            return r[idx];
+          };
           rows.forEach(function(r){
-            if(!r[0] || !parseDate(String(r[4] || "").trim())){ skipped++; return; }
+            var exp = String(pick(r, "到期日", 4) || "").trim();
+            var nm = String(pick(r, "名称", 0) || "").trim();
+            if(!nm || !parseDate(exp)){ skipped++; return; }
             state.items.push(normalize({
-              name: r[0], provider: r[1], ip: r[2], port: r[3] || "22",
-              expire: String(r[4]).trim(), price: r[5], cycle: r[6] || 12,
-              auto: /是|true|1|yes/i.test(String(r[7] || "")) ? 1 : 0,
-              remark: r[9] || ""
+              name: nm,
+              group: String(pick(r, "分组", 10) || "").trim(),
+              provider: String(pick(r, "商家", 1) || "").trim(),
+              ip: String(pick(r, "IP", 2) || "").trim(),
+              port: String(pick(r, "端口", 3) || "22").trim() || "22",
+              expire: exp,
+              price: pick(r, "每期价格", 5),
+              cycle: pick(r, "周期(月)", 6) || 12,
+              auto: /是|true|1|yes/i.test(String(pick(r, "自动续费", 7) || "")) ? 1 : 0,
+              remark: String(pick(r, "备注", 9) || "")
             }));
             added++;
           });
@@ -955,9 +1130,9 @@
   function loadDemo(){
     var t = today0();
     var demo = [
-      { name:"HK-BGP-01", provider:"搬瓦工", ip:"45.32.100.21", port:"22", expire:fmtDate(new Date(t.getTime()+3*DAY)), price:49.99, cycle:12, auto:0, remark:"主力中转节点" },
-      { name:"JP-Tokyo-02", provider:"Vultr", ip:"139.180.203.7", port:"22", expire:fmtDate(new Date(t.getTime()+18*DAY)), price:6, cycle:1, auto:1, remark:"客户 A 的站点" },
-      { name:"US-LA-NF", provider:"RackNerd", ip:"192.3.188.44", port:"22", expire:fmtDate(new Date(t.getTime()-4*DAY)), price:12.99, cycle:12, auto:0, remark:"已过期，待决定是否续" }
+      { name:"HK-BGP-01", group:"自用", provider:"搬瓦工", ip:"45.32.100.21", port:"22", expire:fmtDate(new Date(t.getTime()+3*DAY)), price:49.99, cycle:12, auto:0, remark:"主力中转节点" },
+      { name:"JP-Tokyo-02", group:"客户站", provider:"Vultr", ip:"139.180.203.7", port:"22", expire:fmtDate(new Date(t.getTime()+18*DAY)), price:6, cycle:1, auto:1, remark:"客户 A 的站点" },
+      { name:"US-LA-NF", group:"自用", provider:"RackNerd", ip:"192.3.188.44", port:"22", expire:fmtDate(new Date(t.getTime()-4*DAY)), price:12.99, cycle:12, auto:0, remark:"已过期，待决定是否续" }
     ];
     demo.forEach(function(d){ state.items.push(normalize(d)); });
     save(); render();
@@ -1039,6 +1214,14 @@
   });
 
   $("sortSel").onchange = function(e){ state.sort = e.target.value; render(); };
+
+  $("grpBar").addEventListener("click", function(e){
+    var btn = e.target.closest ? e.target.closest(".grp-pill") : null;
+    if(!btn) return;
+    var g = btn.getAttribute("data-group");
+    state.group = (state.group === g && g !== "all") ? "all" : g;
+    render();
+  });
 
   $("tbody").addEventListener("click", function(e){
     var btn = e.target.closest ? e.target.closest("button[data-act]") : null;
