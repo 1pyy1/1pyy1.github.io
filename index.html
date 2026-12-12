@@ -642,11 +642,15 @@
 
   function parseDate(str){
     if(!str) return null;
-    var p = String(str).split("-");
-    if(p.length !== 3) return null;
-    var y = parseInt(p[0],10), m = parseInt(p[1],10), d = parseInt(p[2],10);
-    if(isNaN(y)||isNaN(m)||isNaN(d)) return null;
-    return new Date(y, m-1, d);
+    var s = String(str).trim();
+    if(!s) return null;
+    // 兼容 2026-12-19 / 2026/12/19 / 2026.12.19 / 2026年12月19日 / 带时间后缀
+    var m = s.match(/(\d{4})\s*[-\/.年]\s*(\d{1,2})\s*[-\/.月]\s*(\d{1,2})/);
+    if(!m) return null;
+    var y = parseInt(m[1],10), mo = parseInt(m[2],10), d = parseInt(m[3],10);
+    if(isNaN(y)||isNaN(mo)||isNaN(d)) return null;
+    if(mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+    return new Date(y, mo-1, d);
   }
 
   function fmtDate(dt){
@@ -710,6 +714,8 @@
   }
 
   function normalize(it){
+    var rawExp = String(it.expire || "");
+    var pd = parseDate(rawExp);
     return {
       id: it.id || uid(),
       name: String(it.name || "").slice(0,40),
@@ -717,7 +723,7 @@
       provider: String(it.provider || "").slice(0,30),
       ip: String(it.ip || "").slice(0,40),
       port: String(it.port || "").slice(0,8),
-      expire: it.expire || "",
+      expire: pd ? fmtDate(pd) : rawExp,
       price: Number(it.price) || 0,
       cycle: Number(it.cycle) || 12,
       auto: Number(it.auto) ? 1 : 0,
@@ -1066,64 +1072,136 @@
     return rows.filter(function(r){ return r.some(function(x){ return String(x).trim() !== ""; }); });
   }
 
+  /* ---------- 编码识别：Excel 另存的中文 CSV 常是 GBK ---------- */
+  function decodeBuffer(buf){
+    var u8 = new Uint8Array(buf);
+    try{
+      if(u8.length > 2 && u8[0] === 0xEF && u8[1] === 0xBB && u8[2] === 0xBF){
+        return new TextDecoder("utf-8").decode(buf);
+      }
+      if(u8.length > 1 && u8[0] === 0xFF && u8[1] === 0xFE) return new TextDecoder("utf-16le").decode(buf);
+      if(u8.length > 1 && u8[0] === 0xFE && u8[1] === 0xFF) return new TextDecoder("utf-16be").decode(buf);
+      var t = new TextDecoder("utf-8").decode(buf);
+      if(t.indexOf("\uFFFD") !== -1){
+        try{ return new TextDecoder("gb18030").decode(buf); }catch(e1){}
+        try{ return new TextDecoder("gbk").decode(buf); }catch(e2){}
+      }
+      return t;
+    }catch(e){
+      return "";
+    }
+  }
+
+  var HEAD_ALIAS = {
+    name:     ["名称","机器名称","主机名","主机","名字","name","vps"],
+    group:    ["分组","组别","分类","组","group"],
+    provider: ["商家","机房","服务商","供应商","厂商","provider"],
+    ip:       ["ip地址","ip","地址","host"],
+    port:     ["ssh端口","端口","port"],
+    expire:   ["到期日期","到期日","到期时间","过期时间","到期","expire","expiry"],
+    price:    ["每期价格","价格","金额","费用","price"],
+    cycle:    ["周期(月)","月数","计费周期","周期","cycle"],
+    auto:     ["自动续费","自动","auto"],
+    remark:   ["备注","说明","remark","note"]
+  };
+
+  function buildHeadMap(hd){
+    var idx = {}, cells = [];
+    for(var i=0;i<hd.length;i++) cells.push(String(hd[i] == null ? "" : hd[i]).trim().toLowerCase());
+    Object.keys(HEAD_ALIAS).forEach(function(field){
+      var alias = HEAD_ALIAS[field], a, c;
+      for(a=0;a<alias.length && idx[field]===undefined;a++){
+        for(c=0;c<cells.length;c++){ if(cells[c] === alias[a].toLowerCase()){ idx[field] = c; break; } }
+      }
+      if(idx[field] === undefined){
+        for(a=0;a<alias.length && idx[field]===undefined;a++){
+          for(c=0;c<cells.length;c++){ if(cells[c] && cells[c].indexOf(alias[a].toLowerCase()) !== -1){ idx[field] = c; break; } }
+        }
+      }
+    });
+    return idx;
+  }
+
   function importFile(file){
     var reader = new FileReader();
     reader.onload = function(e){
-      var text = String(e.target.result || "");
-      var added = 0, skipped = 0;
+      var text = decodeBuffer(e.target.result);
+      var raw = text.trim();
+      var parsed = [], skipped = 0;
       try{
-        if(/\.json$/i.test(file.name) || text.trim().charAt(0) === "{" || text.trim().charAt(0) === "["){
+        if(/\.json$/i.test(file.name) || raw.charAt(0) === "{" || raw.charAt(0) === "["){
           var data = JSON.parse(text);
           var arr = Array.isArray(data) ? data : (data.items || []);
           arr.forEach(function(o){
             var it = normalize(o);
             if(!it.name || !parseDate(it.expire)){ skipped++; return; }
-            it.id = uid(); state.items.push(it); added++;
+            parsed.push(it);
           });
         }else{
           var rows = parseCsv(text);
-          var map = null;
-          if(rows.length && /名称|name/i.test(String(rows[0][0] || ""))){
-            var hd = rows.shift();
-            map = {};
-            for(var hi = 0; hi < hd.length; hi++){
-              map[String(hd[hi]).trim()] = hi;
-            }
+          var idx = null;
+          if(rows.length && /名称|到期|分组|name|expire/i.test(rows[0].join(" "))){
+            idx = buildHeadMap(rows.shift());
           }
-          // 有表头按列名取，无表头按旧版固定列序取
-          var pick = function(r, name, idx){
-            if(map){
-              return map[name] === undefined ? "" : r[map[name]];
+          var cell = function(r, field, fb){
+            if(idx){
+              return idx[field] === undefined ? "" : String(r[idx[field]] == null ? "" : r[idx[field]]).trim();
             }
-            return r[idx];
+            return String(r[fb] == null ? "" : r[fb]).trim();
           };
           rows.forEach(function(r){
-            var exp = String(pick(r, "到期日", 4) || "").trim();
-            var nm = String(pick(r, "名称", 0) || "").trim();
+            var nm = cell(r, "name", 0);
+            var exp = cell(r, "expire", 4);
+            // 列名对不上时兜底：整行扫第一个能当日期解析的单元格
+            if(!parseDate(exp)){
+              for(var ci = 1; ci < r.length; ci++){
+                if(parseDate(r[ci])){ exp = String(r[ci]).trim(); break; }
+              }
+            }
             if(!nm || !parseDate(exp)){ skipped++; return; }
-            state.items.push(normalize({
+            var cyc = parseInt(cell(r, "cycle", 6), 10);
+            parsed.push(normalize({
               name: nm,
-              group: String(pick(r, "分组", 10) || "").trim(),
-              provider: String(pick(r, "商家", 1) || "").trim(),
-              ip: String(pick(r, "IP", 2) || "").trim(),
-              port: String(pick(r, "端口", 3) || "22").trim() || "22",
+              group: cell(r, "group", 10),
+              provider: cell(r, "provider", 1),
+              ip: cell(r, "ip", 2),
+              port: cell(r, "port", 3) || "22",
               expire: exp,
-              price: pick(r, "每期价格", 5),
-              cycle: pick(r, "周期(月)", 6) || 12,
-              auto: /是|true|1|yes/i.test(String(pick(r, "自动续费", 7) || "")) ? 1 : 0,
-              remark: String(pick(r, "备注", 9) || "")
+              price: parseFloat(cell(r, "price", 5).replace(/[^\d.\-]/g, "")) || 0,
+              cycle: cyc || 12,
+              auto: /是|true|1|yes/i.test(cell(r, "auto", 7)) ? 1 : 0,
+              remark: cell(r, "remark", 9)
             }));
-            added++;
           });
         }
       }catch(err){
         toast("文件解析失败，请检查格式");
         return;
       }
+
+      // 同名视为同一台机器：更新而不是重复添加
+      var added = 0, updated = 0;
+      parsed.forEach(function(it){
+        var hit = -1;
+        for(var i=0;i<state.items.length;i++){
+          if(state.items[i].name === it.name){ hit = i; break; }
+        }
+        if(hit >= 0){
+          it.id = state.items[hit].id;
+          state.items[hit] = it;
+          updated++;
+        }else{
+          it.id = uid();
+          state.items.push(it);
+          added++;
+        }
+      });
+
+      if(!added && !updated){ toast("没读到可用数据，请检查表头或到期日格式"); return; }
       save(); render();
-      toast("导入完成：新增 " + added + " 条" + (skipped ? "，跳过 " + skipped + " 条" : ""));
+      toast("导入完成：新增 " + added + " 条" + (updated ? "，更新 " + updated + " 条" : "") + (skipped ? "，跳过 " + skipped + " 条" : ""));
     };
-    reader.readAsText(file, "utf-8");
+    reader.readAsArrayBuffer(file);
   }
 
   /* ---------- 示例 ---------- */
