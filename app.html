@@ -201,6 +201,15 @@
     background:rgba(255,255,255,.055);color:var(--txt-2);
     border:1px solid var(--line-2);margin-left:6px;vertical-align:1px;
   }
+  .gpicks{display:flex;gap:5px;flex-wrap:wrap;margin-top:3px;}
+  .gpick{
+    font-size:11px;padding:2px 9px;border-radius:20px;
+    border:1px solid var(--line-2);background:transparent;color:var(--txt-2);
+    font-family:inherit;cursor:pointer;transition:all .14s;line-height:1.5;
+  }
+  .gpick:hover{color:#cfe0ff;border-color:rgba(76,141,255,.5);background:var(--accent-soft);}
+  .gpick.on{background:var(--accent-soft);border-color:rgba(76,141,255,.55);color:#dbe8ff;}
+  .gpicks .hint{font-size:11px;color:var(--txt-3);}
 
   /* 表格 */
   .panel{
@@ -551,7 +560,8 @@
         </div>
         <div class="field">
           <label>分组</label>
-          <input type="text" id="fGroup" list="groupList" placeholder="如：客户站 / 自用" maxlength="20" autocomplete="off">
+          <input type="text" id="fGroup" placeholder="如：客户站 / 自用，可新建" maxlength="20" autocomplete="off">
+          <div class="gpicks" id="groupPicks"></div>
           <datalist id="groupList"></datalist>
         </div>
         <div class="field">
@@ -835,8 +845,21 @@
       if(it.group && !seen[it.group]){ seen[it.group] = 1; opts.push(it.group); }
     });
     opts.sort(function(a,b){ return a.localeCompare(b, "zh"); });
-    $("groupList").innerHTML = opts.map(function(g){
-      return '<option value="' + esc(g) + '"></option>';
+    var dl = $("groupList");
+    if(dl){
+      dl.innerHTML = opts.map(function(g){
+        return '<option value="' + esc(g) + '"></option>';
+      }).join("");
+    }
+    var box = $("groupPicks");
+    if(!box) return;
+    var cur = ($("fGroup").value || "").trim();
+    if(!opts.length){
+      box.innerHTML = '<span class="hint">还没有分组，直接输入即可新建一个</span>';
+      return;
+    }
+    box.innerHTML = opts.map(function(g){
+      return '<button type="button" class="gpick' + (g === cur ? " on" : "") + '" data-g="' + esc(g) + '">' + esc(g) + '</button>';
     }).join("");
   }
 
@@ -983,6 +1006,7 @@
     $("fPrice").value = item ? (item.price || "") : "";
     $("fAuto").value = item && item.auto ? "1" : "0";
     $("fRemark").value = item ? item.remark : "";
+    renderGroupOptions();
     $("mask").classList.add("show");
     setTimeout(function(){ $("fName").focus(); }, 60);
   }
@@ -1292,6 +1316,17 @@
   });
 
   $("sortSel").onchange = function(e){ state.sort = e.target.value; render(); };
+
+  $("groupPicks").addEventListener("click", function(e){
+    var b = e.target.closest ? e.target.closest(".gpick") : null;
+    if(!b) return;
+    var g = b.getAttribute("data-g");
+    var inp = $("fGroup");
+    inp.value = (inp.value.trim() === g) ? "" : g;
+    renderGroupOptions();
+  });
+
+  $("fGroup").addEventListener("input", function(){ renderGroupOptions(); });
 
   $("grpBar").addEventListener("click", function(e){
     var btn = e.target.closest ? e.target.closest(".grp-pill") : null;
